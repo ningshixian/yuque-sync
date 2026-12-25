@@ -1,29 +1,38 @@
-# 语雀 → 飞书迁移流水线
+# 语雀 → 飞书 / GitHub 双目标同步流水线
 
-把语雀知识库整库迁到飞书 Wiki，本地留一份 Markdown 备份（可直接当 Obsidian vault）。
+语雀是唯一数据源，两个同步目标、两种口径：
+
+- **个人飞书 Wiki**：私有镜像，整库迁移 + 本地 Markdown 备份（可当 Obsidian vault）
+- **GitHub Pages 主页**：公开脱敏子集，全文站内阅读、年份归档、按时间逆序
+
 一条命令跑完整流程，每步可验证，失败断点续跑，删除类操作默认干跑。
 
 实战验证规模：10 个知识库、574 篇文档 → 10 个飞书 Wiki（607 节点），
-含公式修复 79 处、污染节点清理 87 个、云盘副产品清理 738 项。
+含公式修复 79 处、污染节点清理 87 个、云盘副产品清理 738 项；
+GitHub 侧 5 库 + 按年挑篇共 284 篇全文上站（敏感扫描拦下 8 篇未公开）。
 
-零第三方依赖，Python 3.10+ 标准库。导出/导入的底层搬运交给开源
-[wandao](https://github.com/tllovesxs/wandao)（源码命令行路线），
-本仓库负责编排、预处理、对账、修复、清理、回备份——也就是迁移里
-真正容易翻车的部分。
+零第三方依赖，Python 3.10+ 标准库。导出有两种后端：
+[yuque-dl](https://github.com/gxr404/yuque-dl)（cookie 下载，免 Chrome，推荐新用户）
+或 [wandao](https://github.com/tllovesxs/wandao)（源码命令行路线）；
+飞书导入仍经 wandao。本仓库负责编排、规则过滤、预处理、对账、修复、
+清理、回备份与静态站发布——也就是迁移里真正容易翻车的部分。
 
 ## 流程
 
 ```mermaid
 flowchart LR
-    A[preflight<br/>环境/权限检查] --> B[export<br/>语雀导出]
-    B --> C[preprocess<br/>公式/图片预处理]
+    I[inventory<br/>语雀盘点/日期/死链] --> B
+    A[preflight<br/>环境/权限检查] --> B[export<br/>yuque-dl 或 wandao]
+    B --> C[preprocess<br/>规则过滤+敏感扫描+公式预处理]
     C --> D[import<br/>导入飞书 Wiki]
     D --> E[verify<br/>逐库对账扫描]
     E --> F[repair<br/>公式修复+污染清理]
     F --> G[cleanup<br/>云盘副产品清理]
     G --> H[backup<br/>回导出本地]
+    B --> P[publish-github<br/>静态站生成/分批推送]
     F -. 干跑默认 .-> F
     G -. 干跑默认 .-> G
+    P -. 默认干跑 .-> P
 ```
 
 每阶段可单独跑：`python3 -m y2f <阶段>`；全流程：`python3 -m y2f all`。
@@ -108,6 +117,59 @@ Secret 只在浏览器密码框与本机进程内存，不落盘。
 
 ![可视化界面](docs/gui.svg)
 
+### 导出后端二选一：yuque-dl（推荐）或 wandao
+
+config 里 `"export_backend": "yuque-dl"` 即切换（默认 `wandao` 兼容旧配置）。
+yuque-dl 后端免 Chrome、免填命令模板，只需要 Node.js 和语雀 cookie：
+
+```bash
+npx -y yuque-dl --version          # 验证可用（或 npm i -g yuque-dl）
+python3 -m y2f inventory           # 先盘点：库/篇数/日期/死链，自动对账 expected_docs
+python3 -m y2f export              # 逐库下载到 data/export/<slug>
+```
+
+cookie 获取：浏览器登录语雀 → F12 → Application → Cookies →
+`www.yuque.com` → `_yuque_session` 的值。运行时隐藏输入粘贴，
+或 `read -s YUQUE_SESSION; export YUQUE_SESSION`（不进 shell 历史）。
+**cookie 永不写进 config/日志/manifest（日志自动脱敏），用完退出语雀
+重新登录即轮换失效。** 官方 Personal Access Token 需要语雀会员，
+所以走 cookie；内部接口可能随语雀改版失效，这是主要维护风险。
+
+yuque-dl 导出布局会自动归一化：父文档是子目录 `index.md`、文件名为
+`标题_slug.md`、库根 `index.md` 是目录页（不算文档）、`attachments/`
+保留但不进导入/发布集。`yuque_dl.ignore_img` 默认 true（图片留 CDN
+链接，发布时加 `referrerpolicy="no-referrer"` 绕防盗链）。
+
+### 同步规则（双目标不同口径）
+
+`config.rules.github` / `config.rules.feishu` 分别配置，示例见
+config.example.json：
+
+- `include_books`：`"all"` 或 slug 列表；`exclude_books`：黑名单
+  （如飞书全同步但排除日常经验/job，GitHub 只进技术库）
+- `book_years`：按库年份过滤，如 `{"text": {"only_year": 2026}}`
+  只进 2026 年文档（日期来自 inventory 盘点）
+- `exclude_title_contains` / `exclude_titles` / `include_titles`（白名单例外）
+- 敏感扫描：手机号/邮箱/身份证/求职备考/代理 VPN/内网飞书链接/疑似凭据
+  命中产出 flagged 清单落 `state/manifests/`，逐篇人工拍板；
+  GitHub 发布默认排除标记篇，飞书私有镜像默认照常导入
+  （`rules.feishu.exclude_flagged=true` 可改）
+- `rules.github.scrub_keywords`：脱敏断言词表，生成站点任一页面命中
+  直接构建失败、不推送
+
+### 发布到 GitHub Pages
+
+```bash
+python3 -m y2f publish-github          # 生成静态站到 github.out_dir（干跑）
+python3 -m y2f publish-github --push   # 分批提交推送到 github.repo_dir
+```
+
+文章页全文站内阅读（KaTeX 公式、代码块、表格横滚、图片懒加载），
+索引按时间逆序 + 年份归档分组，不留语雀回链（文内自链改站内链）。
+`github.repo_dir` 指向本地已克隆的 `<user>.github.io` 仓库；
+推送按 `github.chunk_bytes`（默认 1.2MB）分批提交，避免单次请求过大被拒。
+站点标题/作者在 `config.github` 配置，模板通用不绑个人。
+
 ### 配置说明
 
 `expected_docs` 必填（语雀里数一下）：它是删除/修复熔断的对账基准，
@@ -152,6 +214,7 @@ export 模板必须带 `--skip-attachments`
 | 表格 | 合并单元格丢失；电子表格公式变文本 |
 | 嵌套列表/引用格式 | 部分压平/丢失 |
 | 粗体 | 预处理去粗（导入器残留处理差，主动取舍） |
+| yuque-dl 后端 | 全文 Markdown 完整；图片默认留 CDN 链接（发布加 no-referrer 绕防盗链）；附件下载到 attachments/ 不进导入集；父文档为子目录 index.md |
 | 飞书回导出 | 代码语言、`$$` 块公式可能丢失；目录层级压平为单层文件；电子表格/多维表等非 docx 节点跳过（计数会报告）；未转换块留 HTML 注释，可 grep 量化 |
 
 ## 踩坑表（每条都已变成护栏或文档）
@@ -175,11 +238,27 @@ export 模板必须带 `--skip-attachments`
 | 云盘根目录残留几百项源文件 | cleanup 分类清理，正式库 ID 排除 |
 | DELETE 超时盲目重试 | 记 unknown，复跑干跑对账 |
 | 凭证明文落盘 | 密钥不落盘、隔离目录、迁完删登录态 |
+| 官方 PAT 要会员 | 改走 cookie（yuque-dl），用完登出轮换 |
+| 公式 `\left\[` 转义括号 | preprocess/publish 改普通括号，KaTeX 才认 |
+| 公式 `\color{c}{x}` 两参 | 改 `\textcolor{c}{x}`；行内 `\tag` 删除 |
+| 语雀 CDN 图片防盗链 403 | 发布页图片加 `referrerpolicy="no-referrer"` |
+| 整站一次推送请求过大 413 | publish 按 1.2MB 分批提交推送 |
+| 语雀已删文档留死链 | inventory 对比上次盘点 + 回收站检测 |
 
 ## FAQ
 
-**语雀要付费 Token 吗？** 不用。wandao 用隔离 Chrome profile 登录后走
-语雀网页内部接口导出。内部接口可能随语雀改版失效，这是主要维护风险。
+**语雀要付费 Token 吗？** 官方 Personal Access Token 需要语雀会员，
+本项目不用它。yuque-dl 后端用浏览器 cookie（`_yuque_session`）下载，
+wandao 用隔离 Chrome profile 登录后走内部接口导出。
+内部接口可能随语雀改版失效，这是主要维护风险。
+
+**cookie 安全吗？** cookie 等同登录凭证：只从环境变量/隐藏输入读、
+不落盘、日志脱敏、用完登出轮换。不要把 cookie 发给任何人、
+不要写进 config（校验会拒绝 `yuque_session`/`cookie` 字段）。
+
+**两个目标口径不一样怎么办？** 这正是 rules 的用途：飞书私有镜像
+全进（含生活库也行），GitHub 公开子集按库/年份/标题过滤 +
+敏感扫描拦截 + 脱敏断言，同一份导出两套口径。
 
 **能增量同步吗？** 不能。这是迁移+定期全量备份，不是双向同步。
 飞书当日常主力，本地备份对冲锁仓。

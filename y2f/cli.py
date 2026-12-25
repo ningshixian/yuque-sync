@@ -5,6 +5,8 @@ import sys
 from . import stages, wizard
 from .config import ConfigError, load_config
 from .feishu import FeishuError
+from .publish import PublishError
+from .yuque import YuqueError
 
 
 def main(argv=None):
@@ -33,6 +35,12 @@ def main(argv=None):
     c = sub.add_parser("cleanup", parents=[common], help="云盘副产品清理（默认干跑）")
     c.add_argument("--yes", action="store_true", help="真执行（进回收站）")
     sub.add_parser("backup", parents=[common], help="飞书回导出本地 Markdown")
+    sub.add_parser("inventory", parents=[common],
+                   help="语雀盘点：库/篇数/日期/死链（只读，需 cookie）")
+    pub = sub.add_parser("publish-github", parents=[common],
+                         help="生成 GitHub Pages 静态站（默认干跑不推送）")
+    pub.add_argument("--push", action="store_true",
+                     help="分批提交推送到 config.github.repo_dir")
     sub.add_parser("all", parents=[common],
                    help="一条命令跑完整流程（repair/cleanup 只干跑，确认后单独 --yes）")
     sub.add_parser("init", parents=[common], help="交互式生成 config.json（向导）")
@@ -69,7 +77,8 @@ def main(argv=None):
             if not cfg.books:
                 print(f"✗ config 里没有 slug={args.book} 的知识库")
                 return 2
-        problems = cfg.validate(need_feishu=args.stage not in ("preprocess",))
+        problems = cfg.validate(
+            need_feishu=args.stage not in ("preprocess", "inventory", "publish-github"))
         if problems and args.stage != "preflight":
             for x in problems:
                 print("配置问题:", x)
@@ -84,13 +93,16 @@ def main(argv=None):
             "repair": lambda: stages.stage_repair(cfg, yes=args.yes, one=args.one),
             "cleanup": lambda: stages.stage_cleanup(cfg, yes=args.yes),
             "backup": lambda: stages.stage_backup(cfg),
+            "inventory": lambda: stages.stage_inventory(cfg),
+            "publish-github": lambda: stages.stage_publish_github(
+                cfg, push=args.push),
             "all": lambda: stages.stage_all(cfg),
         }
         rc = dispatch[args.stage]()
         if rc != 0 and args.stage in stages.STAGE_HINTS:
             print("下一步:", stages.STAGE_HINTS[args.stage])
         return rc
-    except (ConfigError, FeishuError) as e:
+    except (ConfigError, FeishuError, YuqueError, PublishError) as e:
         print("✗", e)
         return 2
     except KeyboardInterrupt:

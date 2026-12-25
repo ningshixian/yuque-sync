@@ -19,9 +19,26 @@ def is_bad(content):
 
 
 def fix_content(content):
-    s = (content or "").strip()
+    s = fix_tex((content or "").strip())
     if s.endswith("\\") and not s.endswith("\\\\"):
         s = s[:-1].rstrip()
+    return s
+
+
+def fix_tex(tex, display=False):
+    """语雀导出公式的已知坑（GitHub/KaTeX 与飞书都适用）：
+    - \\left\\[ ... \\right\\] 转义括号：KaTeX 报 Invalid delimiter，改普通括号
+    - \\color{c}{x} 两参写法 KaTeX 不认，改 \\textcolor{c}{x}
+    - 行内公式里的 \\tag{} 只许出现在 display 公式，行内删掉
+    - \\label{} 无引用目标，删掉
+    """
+    s = tex or ""
+    s = s.replace(r"\[", "[").replace(r"\]", "]")
+    s = s.replace(r"\(", "(").replace(r"\)", ")")
+    s = re.sub(r"\\color(\{[^}]*\})(\{)", r"\\textcolor\1\2", s)
+    s = re.sub(r"\\label\{[^}]*\}", "", s)
+    if not display:
+        s = re.sub(r"\\tag\*?\{[^}]*\}", "", s)
     return s
 
 

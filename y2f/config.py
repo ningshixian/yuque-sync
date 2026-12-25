@@ -10,7 +10,8 @@ import re
 
 SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 SECRET_KEYS = {"app_secret", "secret", "password", "access_token",
-               "tenant_access_token", "token_secret"}
+               "tenant_access_token", "token_secret",
+               "yuque_session", "yuque_cookie", "cookie"}
 PLACEHOLDER_RE = re.compile(r"<[^>]*>|你的|xxxx|placeholder", re.I)
 
 
@@ -64,6 +65,23 @@ class Config:
         except (TypeError, ValueError) as e:
             raise ConfigError(f"config.options 数值字段写错了: {e}")
         self.commands = raw.get("commands") or {}
+        # 导出后端：wandao（默认，兼容旧配置）| yuque-dl（cookie 下载，免 Chrome）
+        self.export_backend = str(raw.get("export_backend", "wandao")).strip().lower()
+        self.yuque_dl_cmd = str(raw.get("yuque_dl_cmd", "")).strip()
+        ydl = raw.get("yuque_dl") or {}
+        self.yuque_dl_ignore_img = bool(ydl.get("ignore_img", True))
+        self.yuque_dl_hide_footer = bool(ydl.get("hide_footer", True))
+        # 同步规则（双目标不同口径）与 GitHub 发布
+        self.rules_raw = raw.get("rules") or {}
+        gh = raw.get("github") or {}
+        self.github = {
+            "site_title": gh.get("site_title", "技术笔记"),
+            "author": gh.get("author", ""),
+            "out_dir": self._path(gh["out_dir"]) if gh.get("out_dir") else "",
+            "repo_dir": self._path(gh["repo_dir"]) if gh.get("repo_dir") else "",
+            "commit_message": gh.get("commit_message", "Sync notes from Yuque"),
+            "chunk_bytes": int(gh.get("chunk_bytes", 1200000)),
+        }
         cleanup = raw.get("cleanup") or {}
         self.extra_wiki_root = cleanup.get("extra_wiki_root_token", "")
         self.duplicate_keywords = cleanup.get("duplicate_title_keywords") or []
@@ -128,6 +146,14 @@ class Config:
             if not isinstance(k, str) or not k.strip():
                 problems.append("cleanup.duplicate_title_keywords 不能有空字符串"
                                 "（空关键词会命中所有文档，误删）")
+        if self.export_backend not in ("wandao", "yuque-dl"):
+            problems.append(f"export_backend 只能是 wandao 或 yuque-dl: {self.export_backend!r}")
+        if not (100000 <= self.github["chunk_bytes"] <= 20000000):
+            problems.append("github.chunk_bytes 必须在 100000~20000000（分批提交防请求过大）")
+        for target in ("github", "feishu"):
+            r = self.rules_raw.get(target)
+            if r is not None and not isinstance(r, dict):
+                problems.append(f"rules.{target} 必须是对象")
         for stage in ("export", "import"):
             tpl = self.commands.get(stage, "")
             if tpl and _is_placeholder(tpl):
@@ -152,6 +178,13 @@ class Config:
                               f"{self.secret_env} 或在提示时输入")
         self._secret_cache = s
         return s
+
+    def rules(self, target):
+        from .rules import Rules
+        raw = dict(self.rules_raw.get(target) or {})
+        if target == "feishu":
+            raw.setdefault("exclude_flagged", False)  # 私有镜像默认全进，标记只报告
+        return Rules(raw)
 
     def expected_docs_total(self):
         total = 0

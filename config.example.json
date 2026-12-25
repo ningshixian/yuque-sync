@@ -1,37 +1,81 @@
 {
-  "feishu": {
-    "app_id": "cli_xxxxxxxxxxxxxxxx",
-    "secret_env": "FEISHU_APP_SECRET"
-  },
   "books": [
     {
+      "expected_docs": 10,
       "slug": "notes",
-      "yuque_url": "https://www.yuque.com/<你的语雀用户名>/notes",
       "wiki_root_token": "<飞书 Wiki 首页链接末段>",
-      "expected_docs": 10
+      "yuque_url": "https://www.yuque.com/<你的语雀用户名>/notes"
     }
   ],
+  "cleanup": {
+    "delete_all_root_md": false,
+    "duplicate_title_keywords": [],
+    "extra_wiki_root_token": ""
+  },
   "commands": {
     "export": "python3 ./wandao/<按你的 wandao 版本填写导出命令> --skip-attachments --out {out_dir} {yuque_url}",
     "import": "python3 ./wandao/<按你的 wandao 版本填写导入命令> --image-max-width {image_max_width} --src {src_dir} --wiki {wiki_root_token}"
   },
-  "paths": {
-    "export_dir": "./data/export",
-    "processed_dir": "./data/processed",
-    "backup_dir": "./data/backups",
-    "state_dir": "./state",
-    "wandao_dir": "./wandao"
+  "export_backend": "yuque-dl",
+  "feishu": {
+    "app_id": "cli_xxxxxxxxxxxxxxxx",
+    "secret_env": "FEISHU_APP_SECRET"
+  },
+  "github": {
+    "author": "",
+    "chunk_bytes": 1200000,
+    "commit_message": "Sync notes from Yuque",
+    "out_dir": "./site",
+    "repo_dir": "",
+    "site_title": "我的技术笔记"
   },
   "options": {
     "image_max_width": 760,
     "import_parallel": 3,
     "keep_backups": 2,
-    "min_formal_ratio": 0.5,
-    "max_root_items": 5000
+    "max_root_items": 5000,
+    "min_formal_ratio": 0.5
   },
-  "cleanup": {
-    "extra_wiki_root_token": "",
-    "duplicate_title_keywords": [],
-    "delete_all_root_md": false
-  }
+  "paths": {
+    "backup_dir": "./data/backups",
+    "export_dir": "./data/export",
+    "processed_dir": "./data/processed",
+    "state_dir": "./state",
+    "wandao_dir": "./wandao"
+  },
+  "rules": {
+    "feishu": {
+      "exclude_books": [
+        "life",
+        "job"
+      ],
+      "exclude_flagged": false,
+      "include_books": "all"
+    },
+    "github": {
+      "book_years": {
+        "notes": {
+          "since_year": 2024
+        }
+      },
+      "exclude_flagged": true,
+      "exclude_title_contains": [
+        "面试"
+      ],
+      "exclude_titles": [],
+      "include_books": [
+        "notes"
+      ],
+      "include_titles": [],
+      "scrub_keywords": [
+        "求职",
+        "离职"
+      ]
+    }
+  },
+  "yuque_dl": {
+    "hide_footer": true,
+    "ignore_img": true
+  },
+  "yuque_dl_cmd": ""
 }

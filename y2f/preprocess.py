@@ -14,6 +14,8 @@ import re
 import shutil
 import subprocess
 
+from . import formula
+
 IMG_RE = re.compile(r"(!\[[^\]]*\]\()([^)\s]+)(\))")
 BOLD_RE = re.compile(r"\*\*([^*\n]{1,120})\*\*")
 FORMULA_RE = re.compile(r"\$([^$\n]+)\$")
@@ -36,7 +38,8 @@ def preprocess_text(text, stats):
             line = "---"
         line = line.replace("****", "")
         line = BOLD_RE.sub(r"\1", line)
-        line = FORMULA_RE.sub(lambda m: "$" + m.group(1).replace("\\\\", "\\") + "$", line)
+        line = FORMULA_RE.sub(
+            lambda m: "$" + formula.fix_tex(m.group(1).replace("\\\\", "\\")) + "$", line)
         # 只给开公式的 $ 前补空格（奇数个 $ 为开），闭合 $ 不动
         parts, seen = [], 0
         for i, ch in enumerate(line):

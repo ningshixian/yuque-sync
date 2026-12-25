@@ -16,7 +16,7 @@ import subprocess
 import sys
 import time
 
-from . import convert, formula, preprocess
+from . import convert, formula, preprocess, publish, rules as rules_mod, yuque
 from .feishu import KNOWN_TYPES, FeishuClient, FeishuError
 
 REQUIRED_PERMISSIONS = [
@@ -136,7 +136,19 @@ def stage_preflight(cfg, offline=False):
     if sys.version_info < (3, 10):
         problems.append(f"Python {sys.version.split()[0]} 太旧，需要 3.10+")
         print("  ✗ Python 需要 3.10+")
+    if cfg.export_backend == "yuque-dl":
+        prefix = yuque.find_yuque_dl(cfg.yuque_dl_cmd)
+        if prefix:
+            print(f"  ✓ 导出后端 yuque-dl（{' '.join(prefix)}），免 Chrome/命令模板")
+        else:
+            problems.append("export_backend=yuque-dl 但未找到 yuque-dl/npx："
+                            "装 Node.js 后 npx -y yuque-dl --version 验证")
+            print("  ✗ 未找到 yuque-dl/npx，先装 Node.js")
+        print(f"  · cookie 从环境变量 {yuque.COOKIE_ENV} 或隐藏输入读取，不落盘；"
+              "用完登出语雀轮换")
     for stage in ("export", "import"):
+        if stage == "export" and cfg.export_backend == "yuque-dl":
+            continue
         if not cfg.commands.get(stage):
             print(f"  ⚠ commands.{stage} 未配置，{stage} 阶段跑不了（见 README 填 wandao 命令）")
     tpl = cfg.commands.get("export", "")
@@ -286,7 +298,66 @@ def _run_books(cfg, stage, template, guard):
     return 0
 
 
+def _load_inventory_dates(cfg):
+    path = os.path.join(cfg.state_dir, "inventory.json")
+    if os.path.exists(path):
+        try:
+            return json.load(open(path, encoding="utf-8")).get("dates_by_slug") or {}
+        except Exception:
+            pass
+    return {}
+
+
+def stage_inventory(cfg, client=None):
+    """语雀盘点（只读）：库列表/篇数/文档日期，落 state/inventory.json
+    供规则年份过滤、expected_docs 对账、死链检测。"""
+    print("== inventory（语雀内部 API 盘点，只读）==")
+    if client is None:
+        client = yuque.YuqueClient(yuque.get_cookie())
+    result = yuque.inventory(client, cfg.books)
+    print(f"  账号下共 {len(result['books'])} 个知识库：")
+    for b in result["books"]:
+        mark = " ← 已配置" if any(
+            (cb.get("yuque_url") or "").rstrip("/").rsplit("/", 1)[-1] == b["slug"]
+            for cb in cfg.books) else ""
+        print(f"   {b['name']}（{b['slug']}）{b['count']} 篇{mark}")
+    for w in result["warnings"]:
+        print("  ⚠", w)
+    os.makedirs(cfg.state_dir, exist_ok=True)
+    path = os.path.join(cfg.state_dir, "inventory.json")
+    prev = {}
+    if os.path.exists(path):
+        try:
+            prev = json.load(open(path, encoding="utf-8"))
+        except Exception:
+            prev = {}
+    for slug, docs in result["docs"].items():
+        prev_slugs = [d["slug"] for d in (prev.get("docs") or {}).get(slug, [])]
+        if prev_slugs:
+            book = next((b for b in result["books"]
+                         if any((cb.get("yuque_url") or "").rstrip("/")
+                                .rsplit("/", 1)[-1] == b["slug"]
+                                for cb in cfg.books if cb["slug"] == slug)), None)
+            recycles = client.list_recycles(book["id"]) if book else []
+            for gone in yuque.detect_deleted(prev_slugs, docs, recycles):
+                where = (f"已进回收站（{gone['deleted_at']}）" if gone["in_recycle"]
+                         else "回收站未见，疑似改名/移库")
+                print(f"  ⚠ {slug} 文档消失: {gone['title'] or gone['slug']}，{where}")
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(result, f, ensure_ascii=False, indent=2)
+    print(f"  盘点已落盘 {path}（含 {len(result['dates_by_slug'])} 篇日期）")
+    print(yuque.ROTATE_HINT)
+    return 0
+
+
 def stage_export(cfg, allow_attachments=False):
+    if cfg.export_backend == "yuque-dl":
+        print("== export（语雀 → 本地 Markdown，经 yuque-dl + cookie）==")
+        token = yuque.get_cookie()
+        results, failed = yuque.run_yuque_dl_export(cfg, token)
+        write_manifest(cfg, "export", {"backend": "yuque-dl",
+                                       "results": results, "failed": failed})
+        return 1 if failed else 0
     print("== export（语雀 → 本地 Markdown，经 wandao 隔离登录态）==")
     template = cfg.commands.get("export", "")
     if template and "--skip-attachments" not in template and not allow_attachments:
@@ -322,6 +393,32 @@ def stage_preprocess(cfg):
         all_stats[b["slug"]] = dict(stats)
         print(f"  {b['slug']}: md {stats['md_files']}，改文件 {stats['files_changed']}，"
               f"图片转PNG {stats['images_converted']}（失败 {stats['images_convert_failed']}）")
+    # 规则 + 敏感扫描：标记清单落盘；飞书默认全进（私有镜像），
+    # rules.feishu.exclude_flagged=true 时从 processed 移除标记篇再导入
+    docs = rules_mod.scan_export_books(cfg.processed_dir, cfg.books,
+                                       _load_inventory_dates(cfg))
+    _inc, excluded, flagged = rules_mod.apply_rules(docs, cfg.rules("feishu"))
+    if flagged:
+        path = write_manifest(cfg, "flagged",
+                              {"flagged": rules_mod.flagged_manifest(flagged)})
+        print(f"  ⚠ 敏感扫描标记 {len(flagged)} 篇，清单 {path}，请逐篇确认：")
+        for d in flagged:
+            cats = "、".join(c for c, _e in d["hits"])
+            print(f"   标记: {d['book']}《{d['title']}》（{cats}）")
+        if cfg.rules("feishu").exclude_flagged:
+            for d in flagged:
+                if os.path.exists(d["path"]):
+                    os.remove(d["path"])
+            print("  rules.feishu.exclude_flagged=true，标记篇已从导入集移除")
+        else:
+            print("  飞书为私有镜像，标记篇默认照常导入；"
+                  "不想导入设 rules.feishu.exclude_flagged=true")
+    if excluded:
+        for d in excluded:
+            if os.path.exists(d["path"]):
+                os.remove(d["path"])
+        print(f"  规则排除 {len(excluded)} 篇，已从导入集移除（口径见 rules.feishu，"
+              "导出原件在 export 目录不受影响）")
     write_manifest(cfg, "preprocess", all_stats)
     return 0
 
@@ -759,6 +856,52 @@ def stage_backup(cfg):
     else:
         print("  导出未达标，不轮换旧备份。先看上面失败项。")
     return 0 if healthy else 3
+
+
+def stage_publish_github(cfg, push=False):
+    """语雀导出 → GitHub Pages 静态站。默认只生成不推送；
+    --push 且 config.github.repo_dir 已配才分批提交推送。"""
+    print("== publish-github（静态站生成" + (" + 分批推送" if push else "，干跑不推送") + "）==")
+    out_dir = cfg.github["out_dir"] or os.path.join(cfg.base_dir, "site")
+    docs = rules_mod.scan_export_books(cfg.export_dir, cfg.books,
+                                       _load_inventory_dates(cfg))
+    if not docs:
+        print(f"✗ {cfg.export_dir} 里没有导出文档，先跑 export（或 inventory 补日期）")
+        return 1
+    included, excluded, flagged = rules_mod.apply_rules(docs, cfg.rules("github"))
+    if flagged:
+        path = write_manifest(cfg, "flagged-github",
+                              {"flagged": rules_mod.flagged_manifest(flagged)})
+        print(f"  ⚠ 敏感标记 {len(flagged)} 篇不上站，清单 {path}")
+        for d in flagged:
+            print(f"   不上站: {d['book']}《{d['title']}》"
+                  f"（{'、'.join(c for c, _e in d['hits'])}）")
+    print(f"  上站 {len(included)} 篇，规则排除 {len(excluded)} 篇，"
+          f"无日期 {sum(1 for d in included if not d.get('date'))} 篇（排最后，"
+          "跑 inventory 可补日期）")
+    try:
+        n, files = publish.build_site(cfg, included, out_dir)
+    except publish.PublishError as e:
+        print("✗", e)
+        return 2
+    print(f"  站点已生成: {out_dir}（{n} 篇文章 + 索引，{len(files)} 个文件）")
+    write_manifest(cfg, "publish-github",
+                   {"out_dir": out_dir, "articles": n, "files": files,
+                    "flagged": rules_mod.flagged_manifest(flagged)})
+    if not push:
+        print("  干跑结束，未推送。本地预览后加 --push（需 config.github.repo_dir "
+              "指向已克隆的 Pages 仓库）。")
+        return 0
+    repo_dir = cfg.github["repo_dir"]
+    if not repo_dir or not os.path.isdir(os.path.join(repo_dir, ".git")):
+        print("✗ config.github.repo_dir 未配置或不是 git 仓库，无法推送。"
+              "先 git clone 你的 <user>.github.io 仓库并填路径。")
+        return 2
+    chunks = publish.git_push_chunks(repo_dir, out_dir, files,
+                                     cfg.github["commit_message"],
+                                     cfg.github["chunk_bytes"])
+    print(f"  已分 {chunks} 批提交推送。等 Pages 部署后线上核对首页与文章页。")
+    return 0
 
 
 def stage_all(cfg):
