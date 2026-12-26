@@ -345,7 +345,8 @@ def _check_enc_state(enc_path: Path, key: str) -> tuple[bool, str]:
         raw = enc_path.read_bytes()
         data = json.loads(Fernet(key.encode("utf-8")).decrypt(raw).decode("utf-8"))
         docs = data.get("docs") or {}
-        toc_entries = (data.get("toc") or {}).get("entries") or []
+        toc_data = data.get("__toc_snapshot__") or data.get("toc") or {}
+        toc_entries = toc_data.get("entries") or []
         toc_docs = sum(1 for e in toc_entries if e.get("node_kind") == "doc")
         return True, f"解密正常（已跟踪飞书记录 {len(docs)} 篇，TOC 快照 {toc_docs} 篇）"
     except Exception as exc:

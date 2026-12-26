@@ -73,6 +73,28 @@ class DoctorTest(unittest.TestCase):
             self.assertEqual(rc, 1)
             self.assertEqual(onboarding.read_env_file(p)["YUQUE_TOKEN"], "old_good")
 
+    def test_check_enc_state_reads_toc_snapshot(self):
+        from cryptography.fernet import Fernet
+
+        with tempfile.TemporaryDirectory() as tmp:
+            key = Fernet.generate_key().decode("utf-8")
+            enc_path = Path(tmp) / "sync_state.enc"
+            payload = {
+                "docs": {"a": {}, "b": {}},
+                "__toc_snapshot__": {
+                    "entries": [
+                        {"node_kind": "doc"},
+                        {"node_kind": "folder"},
+                        {"node_kind": "doc"},
+                    ]
+                },
+            }
+            enc_path.write_bytes(Fernet(key.encode("utf-8")).encrypt(json.dumps(payload).encode("utf-8")))
+            ok, msg = onboarding._check_enc_state(enc_path, key)
+            self.assertTrue(ok)
+            self.assertIn("已跟踪飞书记录 2 篇", msg)
+            self.assertIn("TOC 快照 2 篇", msg)
+
 
 if __name__ == "__main__":
     unittest.main()
