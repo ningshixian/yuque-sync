@@ -1,5 +1,6 @@
 import argparse
 import os
+import subprocess
 import sys
 
 from . import stages, wizard
@@ -9,7 +10,50 @@ from .publish import PublishError
 from .yuque import YuqueError
 
 
+def _repo_root():
+    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def _load_dotenv_file(path):
+    if not os.path.isfile(path):
+        return
+    with open(path, "r", encoding="utf-8") as f:
+        for raw in f:
+            line = raw.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            k = k.strip()
+            v = v.strip().strip('"').strip("'")
+            if k and k not in os.environ:
+                os.environ[k] = v
+
+
+def _run_sync_v3(extra_args):
+    script = os.path.join(_repo_root(), "scripts", "sync_yuque.sh")
+    if not os.path.isfile(script):
+        print(f"✗ 未找到增量同步脚本: {script}")
+        return 2
+    return subprocess.run(["bash", script, *extra_args], cwd=_repo_root()).returncode
+
+
+def _run_guard_v3(extra_args):
+    root = _repo_root()
+    _load_dotenv_file(os.path.join(root, ".env.local"))
+    script = os.path.join(root, "sync_v3", "feishu_guard.py")
+    if not os.path.isfile(script):
+        print(f"✗ 未找到对账清理脚本: {script}")
+        return 2
+    return subprocess.run([sys.executable, script, *extra_args], cwd=root).returncode
+
+
 def main(argv=None):
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    if raw_argv and raw_argv[0] == "sync":
+        return _run_sync_v3(raw_argv[1:])
+    if raw_argv and raw_argv[0] == "guard":
+        return _run_guard_v3(raw_argv[1:])
+
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--config", default="config.json", help="配置文件路径")
     common.add_argument("--book", default="", help="只跑指定 slug 的知识库（试迁用）")
@@ -48,6 +92,10 @@ def main(argv=None):
                        help="本地可视化界面（只绑 127.0.0.1，自动打开浏览器）")
     g.add_argument("--port", type=int, default=0, help="端口（默认随机空闲端口）")
     g.add_argument("--no-browser", action="store_true", help="不自动打开浏览器")
+    sub.add_parser("sync", parents=[common],
+                   help="v3 增量同步（语雀 -> 飞书 + 本地构建纯静态 GitHub Pages）")
+    sub.add_parser("guard", parents=[common],
+                   help="v3 飞书对账/修复/清理（默认干跑）")
     args = p.parse_args(argv)
     if getattr(args, "yes", False) and getattr(args, "one", False):
         print("✗ --yes 与 --one 不能同时用：先 --one 验证渲染，再 --yes 全修")

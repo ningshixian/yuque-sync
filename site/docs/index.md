@@ -1,0 +1,23 @@
+---
+layout: home
+
+hero:
+  name: "Ningshixian"
+  text: "个人技术知识库"
+  tagline: "LLM · RAG · Agent · AI Infra · 算法笔记"
+  actions:
+    - theme: brand
+      text: 浏览知识库
+      link: /AI%20Infra/%E6%89%8B%E6%90%93%20Inference%20engine
+    - theme: alt
+      text: GitHub
+      link: https://github.com/ningshixian/ningshixian.github.io
+
+features:
+  - title: 大模型与算法
+    details: LLM 原理与实践、RAG 对话系统、Agent System、文本匹配与 Embedding 专题笔记。
+  - title: AI Infra 工程
+    details: 硬件架构、分布式训练、推理引擎、KV Cache 与高性能服务优化整理。
+  - title: 算法与技术积累
+    details: 21 天算法挑战与日常工程工具实践记录，支持全文本地搜索与数学公式渲染。
+---

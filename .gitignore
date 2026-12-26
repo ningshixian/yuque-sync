@@ -23,3 +23,16 @@ wandao/
 __pycache__/
 *.pyc
 .DS_Store
+
+# v3 增量同步运行态与个人配置（永不入库）
+.env.local
+sync_rules.json
+sync_state.enc
+feishu_token.enc
+.sync_runtime/
+site/node_modules/
+site/docs/*
+!site/docs/.vitepress/
+!site/docs/index.md
+site/docs/.vitepress/*
+!site/docs/.vitepress/config.mjs

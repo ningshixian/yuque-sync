@@ -1,0 +1,29 @@
+{
+  "feishu": {
+    "exclude_books": ["示例-私密随笔"],
+    "book_targets": {
+      "示例知识库": {
+        "space_id": "YOUR_FEISHU_SPACE_ID",
+        "parent_node_token": "YOUR_PARENT_NODE_TOKEN",
+        "archive_node_token": "YOUR_ARCHIVE_NODE_TOKEN",
+        "skip_book_root_folder": true
+      }
+    }
+  },
+  "github": {
+    "include_books": ["示例知识库"],
+    "book_only_year": {},
+    "book_only_titles": {},
+    "exclude_titles": [],
+    "exclude_title_contains": ["草稿"],
+    "exclude_flagged": true,
+    "scrub_keywords": ["示例敏感词"],
+    "block_yuque_links": true,
+    "sort_order": "created_desc"
+  },
+  "guard": {
+    "expected_docs_total": 0,
+    "min_formal_ratio": 0.9,
+    "max_root_items": 50
+  }
+}
