@@ -17,6 +17,38 @@ GitHub 侧 5 库 + 按年挑篇共 284 篇全文上站（敏感扫描拦下 8 �
 飞书导入仍经 wandao。本仓库负责编排、规则过滤、预处理、对账、修复、
 清理、回备份与静态站发布——也就是迁移里真正容易翻车的部分。
 
+## v3 极速增量同步（推荐日常手动同步）
+
+在保留原有 `y2f` 全部阶段能力的基础上，新增 `sync_v3/` 增量同步引擎，**彻底解耦同步工具与博客仓库**：
+
+- **工具仓（本仓库）**：集中存放同步引擎、加密状态 `sync_state.enc`、规则配置 `sync_rules.json` 与本地 VitePress 构建器（`site/`）；所有个人凭证、运行态与私有原文均已 `.gitignore`。
+- **博客仓（GitHub Pages）**：仅接收本地编译后的纯静态 HTML/CSS/JS/图片 + `.nojekyll`，零脚本、零 Actions、零 Secrets。
+
+### 1. 安装依赖
+
+```bash
+pip3 install -r requirements.txt
+(cd site && npm install)
+```
+
+### 2. 配置凭证与双口径规则
+
+```bash
+cp .env.local.example .env.local          # 填入 YUQUE_TOKEN / FEISHU_APP_ID / FEISHU_APP_SECRET / FEISHU_TOKEN_KEY / GITHUB_PAGES_REPO_DIR
+cp sync_rules.example.json sync_rules.json # 配置飞书目标空间与 GitHub 公开过滤/脱敏规则
+```
+
+### 3. 日常手动同步命令
+
+```bash
+python3 -m y2f sync                      # 一键增量同步语雀 -> 飞书 + 本地构建脱敏推送纯静态博客
+./scripts/sync_yuque.sh --feishu-only    # 仅同步飞书
+./scripts/sync_yuque.sh --pages-only     # 仅更新并推送纯静态博客
+./scripts/sync_yuque.sh --force-pages    # 语雀无变更时也重导重建并推送博客
+./scripts/sync_yuque.sh --no-push        # 仅镜像到本地博客目录，不执行 git commit/push
+python3 -m y2f guard verify              # 飞书只读对账与公式/污染巡检
+```
+
 ## 流程
 
 ```mermaid

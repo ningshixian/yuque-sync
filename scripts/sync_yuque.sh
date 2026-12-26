@@ -58,7 +58,12 @@ done
 
 # 1. 元数据门控 + 并发增量拉取 + 双口径导出公开子集至 site/docs/
 if [ "$FORCE_PAGES" = true ] && [ "$DO_FEISHU" = false ]; then
-  echo "[sync_yuque] --pages-only --force-pages：跳过语雀拉取，直接使用当前 site/docs/ 重建。"
+  if [ -f ".sync_runtime/toc_full.json" ]; then
+    echo "[sync_yuque] --pages-only --force-pages：基于本地 toc_full.json 重导公开子集。"
+    python3 sync_v3/sync_rules.py --reexport
+  else
+    echo "[sync_yuque] --pages-only --force-pages：跳过语雀拉取，直接使用当前 site/docs/ 重建。"
+  fi
 else
   set +e
   python3 sync_v3/toc_gate.py --direct-only --local-exit-on-empty
@@ -107,7 +112,7 @@ if [ "$DO_PAGES" = true ] && [ "$STATUS_VITE" -eq 0 ]; then
   if [ "$NO_PUSH" = true ]; then
     PUB_ARGS+=(--no-push)
   fi
-  python3 sync_v3/publish_pages.py "${PUB_ARGS[@]}"
+  python3 sync_v3/publish_pages.py ${PUB_ARGS[@]+"${PUB_ARGS[@]}"}
 fi
 
 if [ "$STATUS_FEISHU" -ne 0 ] || [ "$STATUS_VITE" -ne 0 ]; then

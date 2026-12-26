@@ -322,16 +322,15 @@ function buildSidebarFromToc(tocData, sortOrder) {
     entries.sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
   }
 
+  const entryKeySet = new Set(entries.map((e) => e.key))
   const childrenMap = new Map()
   const coveredRelPaths = new Set()
 
   for (const e of entries) {
-    const p = e.parent_key || ''
+    const rawParent = e.parent_key || ''
+    const p = rawParent && entryKeySet.has(rawParent) ? rawParent : ''
     if (!childrenMap.has(p)) childrenMap.set(p, [])
     childrenMap.get(p).push(e)
-    if (e.node_kind === 'doc' && e.rel_path) {
-      coveredRelPaths.add(e.rel_path)
-    }
   }
 
   function buildNode(entry) {
@@ -346,6 +345,7 @@ function buildSidebarFromToc(tocData, sortOrder) {
         if (kids.length === 0) return null
         return { text: entry.title, collapsed: false, items: kids }
       }
+      coveredRelPaths.add(entry.rel_path)
       const item = {
         text: entry.title,
         link: toVitePressLink(entry.rel_path)

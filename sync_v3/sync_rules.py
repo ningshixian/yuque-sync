@@ -522,10 +522,17 @@ def export_public_docs(
                 needed_folder_keys.add(pk)
             pk = by_key[pk].get("parent_key", "")
 
+    kept_keys = needed_folder_keys | included_keys
     public_entries: list[dict[str, Any]] = []
     for e in full_entries:
-        if e["key"] in needed_folder_keys or e["key"] in included_keys:
+        if e["key"] in kept_keys:
             pub_item = {k: v for k, v in e.items() if k not in ("book_url", "raw_rel_path")}
+            pk = pub_item.get("parent_key", "")
+            seen_anc: set[str] = set()
+            while pk and pk not in kept_keys and pk in by_key and pk not in seen_anc:
+                seen_anc.add(pk)
+                pk = by_key[pk].get("parent_key", "")
+            pub_item["parent_key"] = pk if pk in kept_keys else ""
             if pub_item["key"] in included_keys and github_rules.sort_order == "created_desc":
                 pub_item["order"] = included_order[pub_item["key"]]
             public_entries.append(pub_item)
@@ -556,13 +563,26 @@ def main() -> int:
     parser.add_argument("--assert-public", action="store_true", help="校验 docs/（及可选 dist/）不含脱敏禁用词或语雀链接")
     parser.add_argument("--dist", action="store_true", help="同时校验 <docs-subdir>/.vitepress/dist 构建产物")
     parser.add_argument("--docs-subdir", default=DEFAULT_DOCS_SUBDIR, help="公开文档子目录（默认 site/docs）")
+    parser.add_argument("--reexport", action="store_true", help="基于 .sync_runtime/toc_full.json 重新导出公开子集至 <docs-subdir>")
     args = parser.parse_args()
 
     repo_root = Path(args.repo_root).resolve()
     try:
         rules_cfg = load_rules(repo_root)
         gh_rules = TargetRules(rules_cfg.get("github"))
-        if args.assert_public:
+        if args.reexport:
+            toc_path = repo_root / ".sync_runtime" / "toc_full.json"
+            raw_root = repo_root / ".sync_runtime" / "yuque_raw"
+            if not toc_path.exists():
+                raise PublicGateError(f"未找到全量 TOC 快照: {toc_path}")
+            full_data = json.loads(toc_path.read_text(encoding="utf-8"))
+            full_entries = full_data.get("entries", []) if isinstance(full_data, dict) else full_data
+            res = export_public_docs(repo_root, raw_root, full_entries, rules_cfg, docs_subdir=args.docs_subdir)
+            print(
+                f"[sync_rules] 重导完成：公开 {res['included']} 篇（规则排除 {res['excluded']}，敏感拦截 {res['flagged']}），"
+                f"写入 md {res['md_written']}，拷贝图 {res['assets_copied']}，清理 {res['removed_files']}。"
+            )
+        elif args.assert_public:
             stats = assert_public_clean(repo_root, gh_rules, check_dist=args.dist, docs_subdir=args.docs_subdir)
             print(
                 f"[sync_rules] 脱敏硬门禁通过：扫描 Markdown {stats['scanned_md']} 篇"
