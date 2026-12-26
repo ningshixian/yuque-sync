@@ -148,7 +148,7 @@ def main() -> int:
         return 1
     print(f"[publish_pages] 已提交: {args.message}")
 
-    push_res = _run_git(target_repo, ["push", "origin", args.branch])
+    push_res = _run_git(target_repo, ["-c", "pack.useSparse=false", "push", "origin", args.branch])
     if push_res.returncode != 0:
         print(f"[publish_pages] git push 失败: {push_res.stderr.strip()}", file=sys.stderr)
         return 1
