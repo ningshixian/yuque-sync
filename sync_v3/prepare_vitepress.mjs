@@ -19,8 +19,29 @@ const REPO_ROOT = path.resolve(__dirname, '..')
 const DOCS_DIR = path.join(REPO_ROOT, 'site', 'docs')
 const VITEPRESS_DIR = path.join(DOCS_DIR, '.vitepress')
 const SIDEBAR_PATH = path.join(VITEPRESS_DIR, 'sidebar.json')
+const SITE_META_PATH = path.join(VITEPRESS_DIR, 'site_meta.json')
 const TOC_PATH = path.join(DOCS_DIR, '.yuque_toc.json')
 const RULES_PATH = path.join(REPO_ROOT, 'sync_rules.json')
+
+const BOOK_PRIORITY = [
+  'LLM',
+  'AI Infra',
+  'Agent System',
+  'RAG对话系统',
+  '21 天算法挑战',
+  '文本匹配&Embedding',
+  '技术积累'
+]
+
+const BOOK_DESCRIPTIONS = {
+  'LLM': '从 Transformer、预训练、后训练（SFT/RLHF/RLVR/蒸馏）到大模型架构演进与技术报告拆解。',
+  'AI Infra': '硬件架构与性能分析、算子开发、分布式训练、推理引擎（vLLM/SGLang）与 KV Cache 优化。',
+  'Agent System': 'Harness 拆解、Coding Agent、MCP/CLI/Skill 范式、Sandbox 与多智能体工程实践。',
+  'RAG对话系统': '现代 RAG 工程技术栈、检索重排、智能客服工业界调研与 Dialogue System 架构。',
+  '21 天算法挑战': '数据结构基础、LeetCode Hot100 刷题记录、高频算法模板与动态规划专题训练。',
+  '文本匹配&Embedding': '距离度量、向量数据库（FAISS/Milvus/Annoy）、Reranker 精排与模型部署。',
+  '技术积累': '高效开发工具链与工程环境配置实践记录。'
+}
 
 const SAFE_HTML_TAGS = new Set([
   'a', 'abbr', 'b', 'blockquote', 'br', 'caption', 'code', 'col', 'colgroup',
@@ -289,7 +310,9 @@ function walkMarkdownFiles(dir, result = []) {
     } else if (ent.isFile() && ent.name.endsWith('.md')) {
       const fullPath = path.join(dir, ent.name)
       const relFromDocs = path.relative(DOCS_DIR, fullPath).split(path.sep).join('/')
-      if (relFromDocs === 'index.md') continue
+      const parts = relFromDocs.split('/')
+      if (relFromDocs === 'index.md' || relFromDocs === 'recent.md') continue
+      if (parts.length === 2 && parts[1] === 'index.md') continue
       result.push(fullPath)
     }
   }
@@ -305,22 +328,114 @@ function toVitePressLink(relFromRepo) {
   return `/${encoded}`
 }
 
-function buildSidebarFromToc(tocData, sortOrder) {
-  const entries = (tocData.entries || []).slice()
-  if (sortOrder === 'created_desc') {
-    entries.sort((a, b) => {
-      if (a.node_kind === 'doc' && b.node_kind === 'doc') {
-        const da = a.yuque_created_at || ''
-        const db = b.yuque_created_at || ''
-        if (da && db && da !== db) return db.localeCompare(da)
-        if (da && !db) return -1
-        if (!da && db) return 1
-      }
-      return (a.order ?? 0) - (b.order ?? 0)
-    })
-  } else {
-    entries.sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+function encodeBookIndexLink(folderPrefix) {
+  const clean = folderPrefix.replace(/^\/+|\/+$/g, '')
+  if (!clean) return '/'
+  return '/' + clean.split('/').map((seg) => encodeURI(seg)).join('/') + '/'
+}
+
+function escapeMdInline(text) {
+  return String(text || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/\{\{/g, '{ {')
+    .replace(/\}\}/g, '} }')
+    .replace(/\[/g, '\\[')
+    .replace(/\]/g, '\\]')
+}
+
+function estimateReadingMinutes(content) {
+  const stripped = String(content || '')
+    .replace(/^---\s*\r?\n[\s\S]*?\r?\n---\s*(?:\r?\n|$)/, '')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`[^`\n]+`/g, ' ')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+    .replace(/https?:\/\/\S+/g, ' ')
+  const cjk = (stripped.match(/[\u4e00-\u9fff]/g) || []).length
+  const words = (stripped.replace(/[\u4e00-\u9fff]/g, ' ').match(/[A-Za-z0-9_]+/g) || []).length
+  return Math.max(1, Math.round(cjk / 350 + words / 200))
+}
+
+function writeIfChanged(filePath, content) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true })
+  if (fs.existsSync(filePath) && fs.readFileSync(filePath, 'utf8') === content) {
+    return false
   }
+  fs.writeFileSync(filePath, content, 'utf8')
+  return true
+}
+
+function findFirstDocLink(nodes) {
+  for (const n of nodes || []) {
+    if (n.link && !n.link.endsWith('/')) return n.link
+    const nested = findFirstDocLink(n.items)
+    if (nested) return nested
+  }
+  return ''
+}
+
+function countTreeDocs(nodes) {
+  let c = 0
+  for (const n of nodes || []) {
+    if (n.link && !n.link.endsWith('/')) c++
+    c += countTreeDocs(n.items)
+  }
+  return c
+}
+
+function renderBookIndexMd(bookInfo, treeNodes, docMetaByLink) {
+  const lines = []
+  lines.push('---')
+  lines.push(`title: ${JSON.stringify(bookInfo.title)}`)
+  lines.push('outline: [2, 3]')
+  lines.push('---')
+  lines.push('')
+  lines.push(`# ${escapeMdInline(bookInfo.title)}`)
+  lines.push('')
+  if (bookInfo.description) {
+    lines.push(`> ${bookInfo.description}`)
+    lines.push('')
+  }
+  lines.push(`共 **${bookInfo.count}** 篇笔记${bookInfo.latestDate ? ` · 最近更新于 **${bookInfo.latestDate}**` : ''}`)
+  if (bookInfo.firstDocLink) {
+    lines.push('')
+    lines.push(`[从第一篇开始阅读 →](${bookInfo.firstDocLink})`)
+  }
+  lines.push('')
+  lines.push('## 目录大纲')
+  lines.push('')
+
+  function renderNodes(nodes, depth) {
+    const indent = '  '.repeat(depth)
+    for (const n of nodes || []) {
+      const safeTitle = escapeMdInline(n.text)
+      if (n.link && !n.link.endsWith('/')) {
+        const meta = docMetaByLink.get(n.link)
+        const suffix = meta && meta.date ? ` <span class="book-toc-date">${meta.date}</span>` : ''
+        lines.push(`${indent}- [${safeTitle}](${n.link})${suffix}`)
+      } else {
+        lines.push(`${indent}- **${safeTitle}**`)
+      }
+      if (n.items && n.items.length > 0) {
+        renderNodes(n.items, depth + 1)
+      }
+    }
+  }
+
+  renderNodes(treeNodes, 0)
+  lines.push('')
+  return lines.join('\n')
+}
+
+function buildMultiSidebarFromToc(tocData) {
+  const entries = (tocData.entries || []).slice()
+  entries.sort((a, b) => {
+    const oa = a.toc_order ?? a.order ?? 0
+    const ob = b.toc_order ?? b.order ?? 0
+    if (oa !== ob) return oa - ob
+    return String(a.title || '').localeCompare(String(b.title || ''), 'zh-CN', { numeric: true })
+  })
 
   const entryKeySet = new Set(entries.map((e) => e.key))
   const childrenMap = new Map()
@@ -333,9 +448,9 @@ function buildSidebarFromToc(tocData, sortOrder) {
     childrenMap.get(p).push(e)
   }
 
-  function buildNode(entry) {
+  function buildNode(entry, treeDepth) {
     const kids = (childrenMap.get(entry.key) || [])
-      .map(buildNode)
+      .map((child) => buildNode(child, treeDepth + 1))
       .filter(Boolean)
 
     if (entry.node_kind === 'doc') {
@@ -343,7 +458,7 @@ function buildSidebarFromToc(tocData, sortOrder) {
       const fullPath = path.join(DOCS_DIR, relUnderDocs)
       if (!fs.existsSync(fullPath)) {
         if (kids.length === 0) return null
-        return { text: entry.title, collapsed: false, items: kids }
+        return { text: entry.title, collapsed: treeDepth >= 2, items: kids }
       }
       coveredRelPaths.add(entry.rel_path)
       const item = {
@@ -351,7 +466,7 @@ function buildSidebarFromToc(tocData, sortOrder) {
         link: toVitePressLink(entry.rel_path)
       }
       if (kids.length > 0) {
-        item.collapsed = false
+        item.collapsed = treeDepth >= 2
         item.items = kids
       }
       return item
@@ -360,16 +475,64 @@ function buildSidebarFromToc(tocData, sortOrder) {
     if (kids.length === 0) return null
     return {
       text: entry.title,
-      collapsed: entry.depth >= 2,
+      collapsed: treeDepth >= 2,
       items: kids
     }
   }
 
-  const roots = (childrenMap.get('') || [])
-    .map(buildNode)
-    .filter(Boolean)
+  const rootEntries = childrenMap.get('') || []
+  const multiSidebar = {}
+  const books = []
 
-  return { sidebar: roots, coveredRelPaths }
+  // Sort books by BOOK_PRIORITY first, then alphabetically
+  const sortedRoots = rootEntries.slice().sort((a, b) => {
+    const ia = BOOK_PRIORITY.indexOf(a.title)
+    const ib = BOOK_PRIORITY.indexOf(b.title)
+    if (ia !== -1 && ib !== -1) return ia - ib
+    if (ia !== -1) return -1
+    if (ib !== -1) return 1
+    return String(a.title || '').localeCompare(String(b.title || ''), 'zh-CN', { numeric: true })
+  })
+
+  for (const root of sortedRoots) {
+    const built = buildNode(root, 0)
+    if (!built) continue
+    const items = root.node_kind === 'folder' ? (built.items || []) : [built]
+    if (items.length === 0) continue
+
+    let folderPrefix = root.folder_rel_path || root.title
+    const firstDoc = entries.find(
+      (e) => e.node_kind === 'doc' && e.book_name === root.title && e.rel_path
+    )
+    if (firstDoc) {
+      folderPrefix = firstDoc.rel_path.replace(/^docs\//, '').split('/')[0]
+    }
+    const indexLink = encodeBookIndexLink(folderPrefix)
+    const firstDocLink = findFirstDocLink(items)
+    const sidebarKey = `/${folderPrefix}/`
+
+    multiSidebar[sidebarKey] = [
+      {
+        text: root.title,
+        items: [
+          { text: '📖 专题总览', link: indexLink },
+          ...items
+        ]
+      }
+    ]
+
+    books.push({
+      title: root.title,
+      folderPrefix,
+      link: indexLink,
+      firstDocLink,
+      description: BOOK_DESCRIPTIONS[root.title] || `${root.title}专题知识整理与笔记归档。`,
+      count: countTreeDocs(items),
+      treeNodes: items
+    })
+  }
+
+  return { multiSidebar, books, coveredRelPaths, entries }
 }
 
 function buildSidebarFromFs(dir, relPrefix = '') {
@@ -413,8 +576,9 @@ function main() {
   // 1. 脱敏硬门禁前置拦截
   assertPublicClean(mdFiles, ghRules)
 
-  // 2. 按需转义 Markdown（保护 mtime 与数学公式）
+  // 2. 按需转义 Markdown（保护 mtime 与数学公式）并统计阅读时长
   let updatedCount = 0
+  const readingMinutesByRel = new Map()
   for (const filePath of mdFiles) {
     const original = fs.readFileSync(filePath, 'utf8')
     const sanitized = sanitizeMarkdown(original)
@@ -422,53 +586,104 @@ function main() {
       fs.writeFileSync(filePath, sanitized, 'utf8')
       updatedCount++
     }
+    const relFromDocs = path.relative(DOCS_DIR, filePath).split(path.sep).join('/')
+    readingMinutesByRel.set(relFromDocs, estimateReadingMinutes(sanitized))
   }
 
-  // 3. 生成侧边栏
-  let sidebar = []
-  let covered = new Set()
+  // 3. 生成 Multi-Sidebar、专题总览页与 site_meta.json
+  let sidebarObj = {}
+  let booksMeta = []
+  const recentDocs = []
+  const docMeta = {}
+  const docMetaByLink = new Map()
+  let indexUpdated = 0
+
   if (fs.existsSync(TOC_PATH)) {
     try {
       const tocData = JSON.parse(fs.readFileSync(TOC_PATH, 'utf8'))
-      const built = buildSidebarFromToc(tocData, ghRules.sort_order || '')
-      sidebar = built.sidebar
-      covered = built.coveredRelPaths
-    } catch (err) {
-      console.warn(`[prepare_vitepress] 解析 .yuque_toc.json 失败，回退目录扫描: ${err.message}`)
-      sidebar = buildSidebarFromFs(DOCS_DIR)
-    }
-  } else {
-    sidebar = buildSidebarFromFs(DOCS_DIR)
-  }
+      const built = buildMultiSidebarFromToc(tocData)
+      sidebarObj = built.multiSidebar
+      const bookLinkMap = new Map(built.books.map((b) => [b.title, b.link]))
 
-  if (covered.size > 0) {
-    const extras = []
-    for (const filePath of mdFiles) {
-      const relAsDocs = 'docs/' + path.relative(DOCS_DIR, filePath).split(path.sep).join('/')
-      if (!covered.has(relAsDocs)) {
-        extras.push({
-          text: path.basename(filePath, '.md'),
-          link: toVitePressLink(relAsDocs)
+      for (const e of built.entries) {
+        if (e.node_kind !== 'doc' || !e.rel_path) continue
+        const relFromDocs = e.rel_path.replace(/^docs\//, '')
+        const fullPath = path.join(DOCS_DIR, relFromDocs)
+        if (!fs.existsSync(fullPath)) continue
+        const date = String(e.yuque_created_at || e.yuque_updated_at || '').slice(0, 10)
+        const link = toVitePressLink(e.rel_path)
+        const readingMinutes = readingMinutesByRel.get(relFromDocs) || 1
+        const bookLink = bookLinkMap.get(e.book_name) || '/'
+        const meta = {
+          book: e.book_name || '',
+          bookLink,
+          date,
+          readingMinutes
+        }
+        docMeta[relFromDocs] = meta
+        docMetaByLink.set(link, meta)
+        recentDocs.push({
+          title: e.title,
+          link,
+          book: e.book_name || '',
+          bookLink,
+          date,
+          readingMinutes
         })
       }
+
+      recentDocs.sort((a, b) => {
+        if (a.date && b.date && a.date !== b.date) return b.date.localeCompare(a.date)
+        if (a.date && !b.date) return -1
+        if (!a.date && b.date) return 1
+        return a.title.localeCompare(b.title, 'zh-CN', { numeric: true })
+      })
+
+      for (const b of built.books) {
+        const bookDocs = recentDocs.filter((d) => d.book === b.title)
+        const latestDate = bookDocs.find((d) => d.date)?.date || ''
+        const sampleDocs = bookDocs.slice(0, 3).map((d) => ({ title: d.title, link: d.link }))
+        const info = {
+          title: b.title,
+          folderPrefix: b.folderPrefix,
+          link: b.link,
+          firstDocLink: b.firstDocLink,
+          description: b.description,
+          count: b.count,
+          latestDate,
+          sampleDocs
+        }
+        booksMeta.push(info)
+
+        const idxPath = path.join(DOCS_DIR, b.folderPrefix, 'index.md')
+        const idxContent = renderBookIndexMd(info, b.treeNodes, docMetaByLink)
+        if (writeIfChanged(idxPath, idxContent)) {
+          indexUpdated++
+        }
+      }
+    } catch (err) {
+      console.warn(`[prepare_vitepress] 解析 .yuque_toc.json 失败，回退目录扫描: ${err.message}`)
+      sidebarObj = { '/': buildSidebarFromFs(DOCS_DIR) }
     }
-    if (extras.length > 0) {
-      extras.sort((a, b) => a.text.localeCompare(b.text, 'zh-CN', { numeric: true }))
-      sidebar.push({ text: '其他文档', collapsed: true, items: extras })
-    }
+  } else {
+    sidebarObj = { '/': buildSidebarFromFs(DOCS_DIR) }
   }
 
-  // 4. 仅在侧边栏变化时写入，保护 mtime
+  // 4. 按需写入 sidebar.json 与 site_meta.json（保护 mtime）
   fs.mkdirSync(VITEPRESS_DIR, { recursive: true })
-  const nextJson = JSON.stringify(sidebar, null, 2) + '\n'
-  let sidebarUpdated = false
-  if (!fs.existsSync(SIDEBAR_PATH) || fs.readFileSync(SIDEBAR_PATH, 'utf8') !== nextJson) {
-    fs.writeFileSync(SIDEBAR_PATH, nextJson, 'utf8')
-    sidebarUpdated = true
+  const sidebarUpdated = writeIfChanged(SIDEBAR_PATH, JSON.stringify(sidebarObj, null, 2) + '\n')
+  const siteMeta = {
+    totalDocs: recentDocs.length || mdFiles.length,
+    bookCount: booksMeta.length,
+    books: booksMeta,
+    recentDocs,
+    docMeta
   }
+  const metaUpdated = writeIfChanged(SITE_META_PATH, JSON.stringify(siteMeta, null, 2) + '\n')
 
   console.log(
-    `[prepare_vitepress] 扫描 ${mdFiles.length} 篇公开 Markdown（脱敏门禁通过），按需覆写 ${updatedCount} 篇，侧边栏${sidebarUpdated ? '已更新' : '未变化（保 mtime）'}。`
+    `[prepare_vitepress] 扫描 ${mdFiles.length} 篇公开 Markdown（脱敏门禁通过），按需覆写 ${updatedCount} 篇，` +
+    `专题总览更新 ${indexUpdated} 个，多侧边栏${sidebarUpdated ? '已更新' : '未变化'}，元数据${metaUpdated ? '已更新' : '未变化'}。`
   )
 }
 

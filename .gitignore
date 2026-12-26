@@ -34,5 +34,7 @@ site/node_modules/
 site/docs/*
 !site/docs/.vitepress/
 !site/docs/index.md
+!site/docs/recent.md
 site/docs/.vitepress/*
 !site/docs/.vitepress/config.mjs
+!site/docs/.vitepress/theme/

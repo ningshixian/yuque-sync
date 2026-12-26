@@ -292,7 +292,7 @@ def assert_public_clean(
             if ".vitepress" in md_file.parts or "node_modules" in md_file.parts:
                 continue
             rel_from_docs = md_file.relative_to(docs_dir).as_posix()
-            if rel_from_docs == "index.md":
+            if rel_from_docs in ("index.md", "recent.md"):
                 continue
             rel = md_file.relative_to(repo_root).as_posix()
             content = md_file.read_text(encoding="utf-8", errors="replace")
@@ -492,7 +492,11 @@ def export_public_docs(
                 continue
             if p.is_file():
                 resolved = p.resolve()
-                if p.relative_to(docs_dir).as_posix() == "index.md":
+                rel_parts = p.relative_to(docs_dir).parts
+                rel_posix = p.relative_to(docs_dir).as_posix()
+                if rel_posix in ("index.md", "recent.md"):
+                    continue
+                if len(rel_parts) == 2 and rel_parts[1] == "index.md":
                     continue
                 if p.suffix.lower() == ".md":
                     if resolved not in expected_md_paths:
@@ -534,7 +538,10 @@ def export_public_docs(
                 pk = by_key[pk].get("parent_key", "")
             pub_item["parent_key"] = pk if pk in kept_keys else ""
             if pub_item["key"] in included_keys and github_rules.sort_order == "created_desc":
+                pub_item["toc_order"] = e.get("order", 0)
                 pub_item["order"] = included_order[pub_item["key"]]
+            else:
+                pub_item["toc_order"] = e.get("order", 0)
             public_entries.append(pub_item)
 
     public_toc = {

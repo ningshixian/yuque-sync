@@ -5,8 +5,9 @@ import { defineConfig } from 'vitepress'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const sidebarPath = path.join(__dirname, 'sidebar.json')
+const siteMetaPath = path.join(__dirname, 'site_meta.json')
 
-let sidebar = []
+let sidebar = {}
 if (fs.existsSync(sidebarPath)) {
   try {
     sidebar = JSON.parse(fs.readFileSync(sidebarPath, 'utf8'))
@@ -15,10 +16,55 @@ if (fs.existsSync(sidebarPath)) {
   }
 }
 
+let siteMeta = { books: [] }
+if (fs.existsSync(siteMetaPath)) {
+  try {
+    siteMeta = JSON.parse(fs.readFileSync(siteMetaPath, 'utf8'))
+  } catch (err) {
+    console.warn('[vitepress] 读取 site_meta.json 失败，使用空元数据:', err.message)
+  }
+}
+
+function escapeRegExp(str) {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function buildNav(books) {
+  const nav = [
+    { text: '首页', link: '/' },
+    { text: '最近更新', link: '/recent', activeMatch: '^/recent' }
+  ]
+  const list = Array.isArray(books) ? books : []
+  const primary = list.slice(0, 4)
+  const overflow = list.slice(4)
+
+  for (const b of primary) {
+    const rawPrefix = `/${b.folderPrefix}/`
+    const encodedPrefix = b.link
+    nav.push({
+      text: b.title,
+      link: b.link,
+      activeMatch: `^(${escapeRegExp(rawPrefix)}|${escapeRegExp(encodedPrefix)})`
+    })
+  }
+
+  if (overflow.length > 0) {
+    nav.push({
+      text: '更多专题',
+      items: overflow.map((b) => ({
+        text: `${b.title} (${b.count})`,
+        link: b.link
+      }))
+    })
+  }
+
+  return nav
+}
+
 export default defineConfig({
   lang: 'zh-CN',
   title: 'Ningshixian Notes',
-  description: '个人技术笔记与知识库',
+  description: 'AI、LLM、RAG、Agent、AI Infra 与算法工程个人知识库',
   ignoreDeadLinks: true,
   lastUpdated: false,
   markdown: {
@@ -32,21 +78,8 @@ export default defineConfig({
   srcExclude: ['**/.*'],
 
   themeConfig: {
-    nav: [
-      { text: '首页', link: '/' },
-      ...(() => {
-        const findFirstLink = (nodes) => {
-          for (const n of nodes || []) {
-            if (n.link) return n.link
-            const nested = findFirstLink(n.items)
-            if (nested) return nested
-          }
-          return null
-        }
-        const first = findFirstLink(sidebar)
-        return first ? [{ text: '知识库', link: first }] : []
-      })()
-    ],
+    siteTitle: 'Ningshixian Notes',
+    nav: buildNav(siteMeta.books),
     sidebar,
     search: {
       provider: 'local',
@@ -76,11 +109,8 @@ export default defineConfig({
       prev: '上一篇',
       next: '下一篇'
     },
-    lastUpdated: {
-      text: '最近更新'
-    },
     returnToTopLabel: '返回顶部',
-    sidebarMenuLabel: '目录',
+    sidebarMenuLabel: '专题目录',
     darkModeSwitchLabel: '外观',
     socialLinks: [
       { icon: 'github', link: 'https://github.com/ningshixian/ningshixian.github.io' }
