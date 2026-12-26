@@ -80,8 +80,8 @@ flowchart LR
 ### 0. 克隆本仓库
 
 ```bash
-git clone https://github.com/ningshixian/yuque-to-feishu
-cd yuque-to-feishu
+git clone https://github.com/ningshixian/yuque-sync
+cd yuque-sync
 python3 --version   # 需要 3.10+
 ```
 
