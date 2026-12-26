@@ -31,6 +31,7 @@ FORBIDDEN_NAMES = {
     ".sync_runtime",
 }
 MIN_HTML_COUNT = 10
+PRESERVED_ROOT_NAMES = {".git", "README.md", "CNAME"}
 
 
 def _validate_target(repo_root: Path, target_repo: Path) -> None:
@@ -65,7 +66,7 @@ def _validate_dist(dist_dir: Path) -> int:
 
 def _mirror_dist_to_repo(dist_dir: Path, target_repo: Path) -> None:
     for item in list(target_repo.iterdir()):
-        if item.name == ".git":
+        if item.name in PRESERVED_ROOT_NAMES:
             continue
         if item.is_dir() and not item.is_symlink():
             shutil.rmtree(item)
@@ -73,6 +74,8 @@ def _mirror_dist_to_repo(dist_dir: Path, target_repo: Path) -> None:
             item.unlink(missing_ok=True)
 
     for item in dist_dir.iterdir():
+        if item.name in PRESERVED_ROOT_NAMES:
+            continue
         dst = target_repo / item.name
         if item.is_dir():
             shutil.copytree(item, dst, symlinks=False)
