@@ -47,8 +47,19 @@ def _run_guard_v3(extra_args):
     return subprocess.run([sys.executable, script, *extra_args], cwd=root).returncode
 
 
+def _run_onboarding_v3(cmd, extra_args):
+    root = _repo_root()
+    script = os.path.join(root, "sync_v3", "onboarding.py")
+    if not os.path.isfile(script):
+        print(f"✗ 未找到新手引导模块: {script}")
+        return 2
+    return subprocess.run([sys.executable, script, cmd, *extra_args], cwd=root).returncode
+
+
 def main(argv=None):
     raw_argv = list(sys.argv[1:] if argv is None else argv)
+    if raw_argv and raw_argv[0] in ("setup", "doctor", "cookie"):
+        return _run_onboarding_v3(raw_argv[0], raw_argv[1:])
     if raw_argv and raw_argv[0] == "sync":
         return _run_sync_v3(raw_argv[1:])
     if raw_argv and raw_argv[0] == "guard":
@@ -92,6 +103,12 @@ def main(argv=None):
                        help="本地可视化界面（只绑 127.0.0.1，自动打开浏览器）")
     g.add_argument("--port", type=int, default=0, help="端口（默认随机空闲端口）")
     g.add_argument("--no-browser", action="store_true", help="不自动打开浏览器")
+    sub.add_parser("setup", parents=[common],
+                   help="v3 新手交互式配置向导（自动发现语雀库与飞书空间）")
+    sub.add_parser("doctor", parents=[common],
+                   help="v3 一键体检排错（只读）")
+    sub.add_parser("cookie", parents=[common],
+                   help="v3 安全更新语雀 _yuque_session Cookie")
     sub.add_parser("sync", parents=[common],
                    help="v3 增量同步（语雀 -> 飞书 + 本地构建纯静态 GitHub Pages）")
     sub.add_parser("guard", parents=[common],

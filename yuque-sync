@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
+cd "$ROOT_DIR"
+
+CMD="${1:-}"
+case "$CMD" in
+  setup|doctor|cookie)
+    shift
+    exec python3 "$ROOT_DIR/sync_v3/onboarding.py" "$CMD" "$@"
+    ;;
+  guard)
+    shift
+    if [ -f "$ROOT_DIR/.env.local" ]; then
+      set -a
+      # shellcheck source=/dev/null
+      source "$ROOT_DIR/.env.local"
+      set +a
+    fi
+    exec python3 "$ROOT_DIR/sync_v3/feishu_guard.py" "$@"
+    ;;
+  -h|--help|help)
+    cat <<'EOF'
+yuque-sync — 语雀一源多端增量同步工具（飞书 Wiki + 纯静态 GitHub Pages）
+
+新手 3 步上手:
+  1. ./yuque-sync setup     交互式配置向导（选单端/双端、自动发现库与空间）
+  2. ./yuque-sync doctor    一键体检（环境 / 凭证 / 飞书空间 / 博客仓）
+  3. sync-yuque             日常一键增量同步
+
+常用命令:
+  yuque-sync                一键增量同步（未配置时自动进入 setup 向导）
+  yuque-sync --pages-only   仅更新并推送纯静态 GitHub 博客
+  yuque-sync --feishu-only  仅增量同步飞书 Wiki
+  yuque-sync --force-pages  语雀无变更时也强制重导重建并推送博客
+  yuque-sync --no-push      仅构建镜像到本地博客目录，不执行 git push
+  yuque-sync cookie         10 秒安全更新语雀 _yuque_session Cookie
+  yuque-sync guard verify   飞书只读对账与公式/污染巡检
+EOF
+    exit 0
+    ;;
+esac
+
+if [ ! -f "$ROOT_DIR/.env.local" ] || [ ! -f "$ROOT_DIR/sync_rules.json" ]; then
+  if [ -t 0 ]; then
+    echo "[yuque-sync] 首次使用未检测到完整配置，自动进入 setup 引导向导..."
+    python3 "$ROOT_DIR/sync_v3/onboarding.py" setup
+    exit $?
+  else
+    echo "[yuque-sync] 未找到 .env.local 或 sync_rules.json，请先运行: ./yuque-sync setup" >&2
+    exit 1
+  fi
+fi
+
+exec bash "$ROOT_DIR/scripts/sync_yuque.sh" "$@"

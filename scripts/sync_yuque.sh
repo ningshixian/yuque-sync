@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 if [ ! -f ".env.local" ]; then
-  echo "[sync_yuque] 未找到 .env.local，请先复制 .env.local.example 为 .env.local 并填写凭证。" >&2
+  echo "[sync_yuque] 未找到 .env.local，请先运行 ./yuque-sync setup 自动生成配置。" >&2
   exit 1
 fi
 
@@ -13,8 +13,21 @@ set -a
 source .env.local
 set +a
 
-DO_FEISHU=true
-DO_PAGES=true
+SYNC_TARGETS="${SYNC_TARGETS:-both}"
+case "$SYNC_TARGETS" in
+  pages)
+    DO_FEISHU=false
+    DO_PAGES=true
+    ;;
+  feishu)
+    DO_FEISHU=true
+    DO_PAGES=false
+    ;;
+  *)
+    DO_FEISHU=true
+    DO_PAGES=true
+    ;;
+esac
 FORCE_PAGES=false
 FORCE_FEISHU=false
 NO_PUSH=false
@@ -22,10 +35,12 @@ NO_PUSH=false
 for arg in "$@"; do
   case "$arg" in
     --feishu-only)
+      DO_FEISHU=true
       DO_PAGES=false
       ;;
     --pages-only)
       DO_FEISHU=false
+      DO_PAGES=true
       ;;
     --force-pages)
       FORCE_PAGES=true
@@ -77,7 +92,8 @@ else
     fi
     echo "[sync_yuque] 语雀无新变更，按参数强制执行后续步骤。"
   elif [ "$GATE_EXIT" -ne 0 ]; then
-    echo "[sync_yuque] 门控拉取或脱敏门禁失败（退出码 $GATE_EXIT），请检查日志或 _yuque_session Cookie。" >&2
+    echo "[sync_yuque] 门控拉取或脱敏门禁失败（退出码 $GATE_EXIT）。" >&2
+    echo "[sync_yuque] 提示：若语雀 Cookie 已过期，运行 sync-yuque cookie 可 10 秒更新；或运行 sync-yuque doctor 一键体检。" >&2
     exit "$GATE_EXIT"
   fi
 fi
